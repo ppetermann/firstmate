@@ -344,7 +344,7 @@ test_invalid_slug_does_not_mask_a_real_default_decision() {
 
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed on a mixed invalid/default stream"
 
-  grep -F 'task-both blocked: real blocker here' "$out" >/dev/null \
+  grep -F 'task-both [key=default] blocked: real blocker here' "$out" >/dev/null \
     || fail "a malformed line masked the real unkeyed blocker: $(cat "$out")"
   grep -F 'task-both [key=invalid-key] needs-decision: should not vanish' "$out" >/dev/null \
     || fail "the malformed escalation did not surface under invalid-key: $(cat "$out")"

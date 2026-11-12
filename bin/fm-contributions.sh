@@ -36,7 +36,8 @@
 # task already has a record for that URL and fails when that record is
 # retired, so a retirement is never undone by rediscovery.
 # owned prints the supported PR URLs this home owns as a JSON array of
-# {url,tasks,final}, where final means a saved observation is merged or closed.
+# {url,tasks,recorded,final}, where recorded names the tasks holding a durable
+# record for the URL and final means a saved observation is merged or closed.
 # It is read-only and never contacts a forge.
 # Only canonical PR and issue URLs on the exact github.com host are supported;
 # other accepted URLs remain visibly unmeasured.
@@ -248,26 +249,49 @@ jq_lib() { # jq options/program via final argument
   jq -L "$SCRIPT_DIR" "$@" "include \"fm-contributions\"; $program"
 }
 
-read_record_file() { # file task: append the valid record to $TMP/records.jsonl
-  local dir
-  fm_dirname_to dir "$1"
-  # A file's task identity must match its durable directory, not arbitrary JSON.
-  [ ! -L "$1" ] && [ ! -L "$dir" ] && [ -f "$1" ] \
-    && [ "$(wc -c < "$1")" -le 1048576 ] \
-    && jq_lib -nc --arg task "$2" --slurpfile record "$1" '
-      if ($record | length) == 1 and ($record[0] | valid_record) and $record[0].task == $task
-      then $record[0] else error("invalid record") end' >> "$TMP/records.jsonl" 2>/dev/null
+read_record_batch() { # file task [file task...]: append valid records to $TMP/records.jsonl, count rejects in ERRORS
+  local file dir task start i batch=100
+  local -a files=() tasks=() part=() args=()
+  while [ "$#" -ge 2 ]; do
+    file=$1; task=$2; shift 2
+    fm_dirname_to dir "$file"
+    # A file's task identity must match its durable directory, not arbitrary JSON.
+    if [ -L "$file" ] || [ -L "$dir" ] || [ ! -f "$file" ] || [ "$(wc -c < "$file")" -gt 1048576 ]; then
+      ERRORS=$((ERRORS + 1)); continue
+    fi
+    files+=("$file"); tasks+=("$task")
+  done
+  # Validate records in bounded jq batches: one process per file outgrows the
+  # watcher's check timeout, and one process for all files outgrows ARG_MAX.
+  for ((start = 0; start < ${#files[@]}; start += batch)); do
+    part=("${tasks[@]:start:batch}")
+    printf '%s\0' "${part[@]}" | jq -Rs 'split("\u0000")[:-1]' > "$TMP/tasks.json"
+    args=()
+    for i in "${!part[@]}"; do args+=(--rawfile "rec$i" "${files[start + i]}"); done
+    jq_lib -nc --slurpfile tasks "$TMP/tasks.json" "${args[@]}" '
+      [range(0; $tasks[0] | length) as $i
+        | [try ($ARGS.named["rec\($i)"] | fromjson) catch empty] as $parsed
+        | if ($parsed | length) == 1
+            and (try ($parsed[0] | valid_record) catch false)
+            and $parsed[0].task == $tasks[0][$i]
+          then $parsed[0] else null end]
+      | {records:map(select(. != null)),errors:map(select(. == null)) | length}' > "$TMP/checked.json"
+    jq -c '.records[]' "$TMP/checked.json" >> "$TMP/records.jsonl"
+    ERRORS=$((ERRORS + $(jq '.errors' "$TMP/checked.json")))
+  done
 }
 
 read_records() { # file-name output-json: every valid data/<task>/<file-name>
   local file dir task
+  local -a pairs=()
   : > "$TMP/records.jsonl"
   for file in "$DATA"/*/"$1"; do
     [ -e "$file" ] || [ -L "$file" ] || continue
     fm_dirname_to dir "$file"
     fm_basename_to task "$dir"
-    read_record_file "$file" "$task" || ERRORS=$((ERRORS + 1))
+    pairs+=("$file" "$task")
   done
+  read_record_batch "${pairs[@]}"
   jq -s . "$TMP/records.jsonl" > "$2"
 }
 
@@ -316,10 +340,12 @@ load_index() { # archived pairs into $TMP/index.json without reading indexed arc
     INDEX_DIRTY=1
   fi
   [ "$INDEX_DIRTY" = 1 ] || return 0
+  local -a pairs=()
   : > "$TMP/records.jsonl"
   while IFS= read -r task; do
-    read_record_file "$DATA/$task/$ARCHIVE" "$task" || ERRORS=$((ERRORS + 1))
+    pairs+=("$DATA/$task/$ARCHIVE" "$task")
   done < <(jq -r '.missing[]' "$TMP/index-plan.json")
+  read_record_batch "${pairs[@]}"
   jq_lib -n --slurpfile plan "$TMP/index-plan.json" --slurpfile fresh <(jq -s . "$TMP/records.jsonl") '
     $plan[0].keep + [$fresh[0][] | index_entries]' > "$TMP/index.json"
 }
@@ -701,44 +727,70 @@ clear_unsupported_errors() {
 }
 
 archive_settled() { # move settled working rows into each task's archive while the run bound allows
-  local task file
-  local -a urls
+  local task file json keep errors=$ERRORS
+  local -a urls archives=() workings=()
   [ -s "$TMP/archivable.tsv" ] || return 0
+  [ "$(date +%s)" -lt "$RUN_END" ] || return 0
+  # Read every eligible task's archive and working file in bounded batches and
+  # plan every move in one jq pass, not several jq processes per task, so a
+  # first poll over many settled rows stays inside the watcher's check bound.
+  : > "$TMP/archive-eligible.tsv"; : > "$TMP/archive-present"
+  while IFS=$'\t' read -r -a urls; do
+    task=${urls[0]}
+    fm_pr_task_id_valid "$task" && [ ! -L "$DATA/$task" ] || continue
+    (IFS=$'\t'; printf '%s\n' "${urls[*]}") >> "$TMP/archive-eligible.tsv"
+    file="$DATA/$task/$ARCHIVE"
+    if [ -e "$file" ] || [ -L "$file" ]; then
+      archives+=("$file" "$task"); printf '%s\n' "$task" >> "$TMP/archive-present"
+    fi
+    workings+=("$DATA/$task/contributions.json" "$task")
+  done < "$TMP/archivable.tsv"
+  # An unreadable archive or working file skips its task, as a read error here
+  # never counted against the poll's own record errors.
+  : > "$TMP/records.jsonl"; read_record_batch "${archives[@]}"; mv "$TMP/records.jsonl" "$TMP/prior.jsonl"
+  : > "$TMP/records.jsonl"; read_record_batch "${workings[@]}"; mv "$TMP/records.jsonl" "$TMP/working.jsonl"
+  ERRORS=$errors
+  # Per moved task: its id, its new archive, keep or drop for the working file,
+  # and the working file's remaining rows. Compact JSON carries no raw newline.
+  jq -rn --rawfile plan "$TMP/archive-eligible.tsv" --rawfile present "$TMP/archive-present" \
+    --slurpfile prior "$TMP/prior.jsonl" --slurpfile working "$TMP/working.jsonl" '
+    ($prior | map({key:.task,value:.}) | from_entries) as $p
+    | ($working | map({key:.task,value:.}) | from_entries) as $w
+    | ($present | split("\n") | map(select(length > 0))) as $had
+    | $plan | split("\n")[] | select(length > 0) | split("\t") | .[0] as $task | .[1:] as $urls
+    | select($w[$task] != null)
+    | select((($task | IN($had[])) | not) or $p[$task] != null)
+    | ($w[$task] | .records |= map(select(.url | IN($urls[]) | not))) as $rest
+    | $task,
+      (($p[$task] // {schema:"fm-contributions.v1",task:$task,records:[]})
+        | .records = ([.records[] | select(.url | IN($urls[]) | not)]
+          + [$w[$task].records[] | select(.url | IN($urls[]))]) | tojson),
+      (if $rest.records == [] then "drop" else "keep" end),
+      ($rest | tojson)' > "$TMP/archive-moves" || return 0
   # Archive first, then the index, then the working file: an interrupted run
   # leaves a duplicate whose working copy wins, never a pair with no record.
-  while IFS=$'\t' read -r -a urls; do
-    task=${urls[0]}; urls=("${urls[@]:1}")
+  : > "$TMP/archived.jsonl"; : > "$TMP/archived.tsv"
+  while IFS= read -r task && IFS= read -r json && IFS= read -r keep && IFS= read -r rest; do
     [ "$(date +%s)" -lt "$RUN_END" ] || break
-    fm_pr_task_id_valid "$task" && [ ! -L "$DATA/$task" ] || continue
-    file="$DATA/$task/$ARCHIVE"
-    : > "$TMP/records.jsonl"
-    if [ -e "$file" ] || [ -L "$file" ]; then
-      read_record_file "$file" "$task" || continue
-    fi
-    jq -n --arg task "$task" --slurpfile prior "$TMP/records.jsonl" \
-      --slurpfile working "$DATA/$task/contributions.json" --args '
-      $ARGS.positional as $urls
-      | ($prior[0] // {schema:"fm-contributions.v1",task:$task,records:[]})
-      | .records = ([.records[] | select(.url | IN($urls[]) | not)]
-        + [$working[0].records[] | select(.url | IN($urls[]))])' "${urls[@]}" > "$TMP/archive-file.json" || continue
+    printf '%s\n' "$json" > "$TMP/archive-file.json"
     publish_task_file "$task" "$ARCHIVE" "$TMP/archive-file.json"
-    jq_lib -n --slurpfile index "$TMP/index.json" --slurpfile archive "$TMP/archive-file.json" --arg task "$task" '
-      [$index[0][] | select(.task != $task)] + [$archive[0] | index_entries]' > "$TMP/index.next.json"
-    mv "$TMP/index.next.json" "$TMP/index.json"
-    (IFS=$'\t'; printf '%s\t%s\n' "$task" "${urls[*]}") >> "$TMP/archived.tsv"
-  done < "$TMP/archivable.tsv"
+    printf '%s\n' "$json" >> "$TMP/archived.jsonl"
+    printf '%s\t%s\t%s\n' "$task" "$keep" "$rest" >> "$TMP/archived.tsv"
+  done < "$TMP/archive-moves"
   [ -s "$TMP/archived.tsv" ] || return 0
+  jq_lib -n --slurpfile index "$TMP/index.json" --slurpfile archived "$TMP/archived.jsonl" '
+    ($archived | map(.task)) as $moved
+    | [$index[0][] | select(.task | IN($moved[]) | not)] + [$archived[] | index_entries]' > "$TMP/index.next.json"
+  mv "$TMP/index.next.json" "$TMP/index.json"
   persist_index
-  while IFS=$'\t' read -r -a urls; do
-    task=${urls[0]}; urls=("${urls[@]:1}")
+  while IFS=$'\t' read -r task keep rest; do
     [ "$(date +%s)" -lt "$RUN_END" ] || break
     file="$DATA/$task/contributions.json"
     fm_pr_regular_destination_or_absent "$file" && [ -f "$file" ] || continue
-    jq --args '$ARGS.positional as $urls | .records |= map(select(.url | IN($urls[]) | not))' \
-      "${urls[@]}" < "$file" > "$TMP/working-file.json" || continue
-    if jq -e '.records == []' "$TMP/working-file.json" >/dev/null; then
+    if [ "$keep" = drop ]; then
       rm -f -- "$file"
     else
+      printf '%s\n' "$rest" > "$TMP/working-file.json"
       publish_task_file "$task" contributions.json "$TMP/working-file.json"
     fi
   done < "$TMP/archived.tsv"
@@ -916,7 +968,8 @@ case "${1:-}" in
     jq_lib -n --slurpfile input "$TMP/input.json" --slurpfile view "$TMP/view.json" '
       [$view[0][] | .records[] | select(.error == null and (.observation.state | IN("merged","closed"))) | .url] as $final
       | known($input[0];$view[0]) | map(select((.url | supported_url) and (.url | contains("/pull/"))))
-      | group_by(.url) | map({url:.[0].url,tasks:(map(.task) | unique),final:(.[0].url | IN($final[]))})'
+      | group_by(.url) | map(.[0].url as $url | {url:$url,tasks:(map(.task) | unique),
+        recorded:([$view[0][] | select(any(.records[]; .url == $url)) | .task] | unique),final:($url | IN($final[]))})'
     ;;
   enroll)
     [ "$#" -eq 3 ] || fail 'enroll needs a task and a PR URL'

@@ -127,7 +127,7 @@ test_stale_echo_absorbed_after_surface() {
   printf 'window=%s\nkind=ship\n' "$window" > "$state/echo.meta"
   printf 'done: PR https://example.test/pr/7 checks green\n' > "$state/echo.status"
   sig=$(seen_sig "$state/echo.status"); printf '%s' "$sig" > "$state/.seen-echo_status"
-  key=$(printf '%s' "$window" | tr ':/.' '___')
+  key=$(watch_window_key "$window")
 
   # Phase A: first sighting of the terminal stale surfaces (queue row + exit) and
   # records the surfaced marker over the exact last line.
@@ -180,7 +180,7 @@ test_stale_echo_resurfaces_past_cadence() {
   printf 'window=%s\nkind=ship\n' "$window" > "$state/echore.meta"
   printf 'done: PR https://example.test/pr/8 checks green\n' > "$state/echore.status"
   sig=$(seen_sig "$state/echore.status"); printf '%s' "$sig" > "$state/.seen-echore_status"
-  key=$(printf '%s' "$window" | tr ':/.' '___')
+  key=$(watch_window_key "$window")
 
   # Phase A: surface the terminal status once.
   printf 'finished, awaiting review' > "$capture_file"
@@ -243,7 +243,7 @@ test_stale_new_terminal_line_surfaces_after_echo() {
   statusf="$state/echonew.status"
   printf 'done: PR https://example.test/pr/9 checks green\n' > "$statusf"
   sig=$(seen_sig "$statusf"); printf '%s' "$sig" > "$state/.seen-echonew_status"
-  key=$(printf '%s' "$window" | tr ':/.' '___')
+  key=$(watch_window_key "$window")
 
   # Phase A: surface the terminal status once.
   printf 'finished, awaiting review' > "$capture_file"
@@ -315,7 +315,7 @@ test_busy_pane_declared_pause_live_agent_holds_pause_cadence() {
   record_pi_busy "$state" busy-paused-live
   printf 'paused: external rate-limit window; polling the API inside one long turn\n' > "$statusf"
   sig=$(seen_sig "$statusf"); printf '%s' "$sig" > "$state/.seen-busy-paused-live_status"
-  key=$(printf '%s' "$window" | tr ':/.' '___')
+  key=$(watch_window_key "$window")
   touch -t 200001010000 "$state/busy-paused-live.turn-ended"
   prime_turnend_seen "$state/busy-paused-live.turn-ended"
   # The incident's exact evidence: the pane is authoritatively busy while the
@@ -399,7 +399,7 @@ test_busy_pane_declared_pause_dead_agent_resumes_wedge() {
   record_pi_busy "$state" busy-paused-dead
   printf 'paused: external rate-limit window; polling the API inside one long turn\n' > "$state/busy-paused-dead.status"
   sig=$(seen_sig "$state/busy-paused-dead.status"); printf '%s' "$sig" > "$state/.seen-busy-paused-dead_status"
-  key=$(printf '%s' "$window" | tr ':/.' '___')
+  key=$(watch_window_key "$window")
   touch -t 200001010000 "$state/busy-paused-dead.turn-ended"
   prime_turnend_seen "$state/busy-paused-dead.turn-ended"
   # A pause was engaged earlier while the agent lived; the agent has since
