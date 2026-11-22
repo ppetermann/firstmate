@@ -117,6 +117,14 @@
 # structural check that refused the observation. A later good read clears the
 # record's error, so the unavailable line is the copy that outlives it.
 # FM_CONTRIBUTIONS_MAX_AGE (default 900 seconds) bounds freshness.
+# config/hold-pr-settle opts into applying declared captain-hold PR policies
+# after terminal observation, including retained final observations. The policy
+# and evidence transition are owned by fm-captain-hold.sh; a settlement prints
+# nothing, and a policy that could not be applied prints one diagnostic line.
+# Unmerged closure of a PR owned by a task that is still an open captain hold
+# becomes one durable `closed` pending event per owner, acknowledged like a review.
+# With the flag absent, neither settlement nor this extra notification runs.
+#
 # A supported URL whose last good observation is merged or closed is final: it is
 # never re-read, stays fresh, and every owner's saved row converges on that
 # observation, with a stale error beside it cleared.
@@ -675,6 +683,36 @@ publish_pending() { # task canonical-url record-file
     | [.token, .type, (.source // "-"), (.age // "-")] | @tsv' "$record")
 }
 
+terminal_hold_event() { # task canonical-url
+  local task=$1 url=$2 policy="$DATA/$1/hold-pr-policy.json" err
+  [ -f "$CONFIG/hold-pr-settle" ] || return 0
+  jq -e --arg url "$url" '.records[] | select(.url == $url and .kind == "pr"
+    and .error == null and .retired == null and (.observation.state | IN("merged","closed")))' \
+    "$DATA/$task/contributions.json" > "$TMP/terminal.json" || return 0
+  if [ -f "$policy" ]; then
+    # The watcher discards a check's stderr, so the cause rides the poll line.
+    if err=$("$SCRIPT_DIR/fm-captain-hold.sh" settle-pr "$task" "$url" 2>&1 >/dev/null); then
+      # A removed policy means no open hold remains to report the closure to.
+      [ -f "$policy" ] || return 0
+    else
+      printf 'contributions: PR hold settlement failed for %s %s: %s\n' "$task" "$url" "${err##*$'\n'}"
+    fi
+  fi
+  # Closure is actionable even when no policy says it answers the question.
+  jq --arg task "$task" --slurpfile input "$TMP/input.json" '
+    select(.observation.state == "closed" and (.seen | index("closed")) == null
+      and any($input[0].backlog.records[]?; .structured == true and .id == $task and .hold_bucket != null))
+    | .seen += ["closed"]
+    | .pending += [{token:"closed",type:"closed",source:.url,head:.observation.head,body:"PR closed without merging"}]' \
+    "$TMP/terminal.json" > "$TMP/terminal-event.json"
+  [ -s "$TMP/terminal-event.json" ] || return 0
+  # The held list is the poll-start snapshot; a settlement earlier in this poll
+  # may have closed or released this task since.
+  "$SCRIPT_DIR/fm-captain-hold.sh" open "$task" 2>/dev/null || return 0
+  write_record "$task" "$TMP/terminal-event.json"
+  publish_pending "$task" "$url" "$TMP/terminal-event.json"
+}
+
 settle_final() { # canonical-url task... : copy the URL's final observation to every owner
   local url=$1 task
   local -a archived=()
@@ -700,7 +738,7 @@ settle_final() { # canonical-url task... : copy the URL's final observation to e
       [$saved[0][] | select(.task == $task) | .records[] | select(.url == $url)] | first' > "$TMP/old.json"
     if jq -e '. == null' "$TMP/old.json" >/dev/null; then
       jq -n --slurpfile final "$TMP/final.json" '
-        $final[0] + {error:null,pending:[],notified:[]} | del(.retired)' > "$TMP/row.json"
+        $final[0] + {error:null,pending:[],notified:[]} | del(.retired) | .seen -= ["closed"]' > "$TMP/row.json"
       write_record "$task" "$TMP/row.json"
     elif jq -e '(.observation.state | IN("merged","closed") | not) or .error != null' "$TMP/old.json" >/dev/null; then
       jq -n --slurpfile final "$TMP/final.json" --slurpfile old "$TMP/old.json" '
@@ -797,7 +835,7 @@ archive_settled() { # move settled working rows into each task's archive while t
 }
 
 poll() {
-  local task url old kind error observed why now live
+  local task url old kind error observed why now live unreported=$'\n' kept='[]' policy
   local -a row
   acquire
   get_input
@@ -805,11 +843,31 @@ poll() {
   [ "$INDEX_DIRTY" = 0 ] || persist_index
   [ "$ERRORS" -eq 0 ] || printf 'contributions: %s unreadable durable record(s)\n' "$ERRORS"
   clear_unsupported_errors
+  # config/hold-pr-settle (upstream's forge settlement of declared captain
+  # holds) reads a terminal row from the task's working file, so with the flag
+  # set the rows of a task that is an open captain hold or carries a PR policy
+  # stay out of the archive until that hold is settled. Absent the flag nothing
+  # is kept back.
+  if [ -f "$CONFIG/hold-pr-settle" ]; then
+    kept=$({ jq -r '.backlog.records[]? | select(.structured == true and .hold_bucket != null) | .id' "$TMP/input.json"
+      for policy in "$DATA"/*/hold-pr-policy.json; do
+        [ -f "$policy" ] || continue
+        policy=${policy%/hold-pr-policy.json}; printf '%s\n' "${policy##*/}"
+      done; } | jq -Rn '[inputs]')
+    # One pass picks the retained closures still owed to an open captain hold, so
+    # a home's settled history costs no process per row.
+    unreported+=$(jq -nr --slurpfile input "$TMP/input.json" --slurpfile saved "$TMP/saved.json" '
+      [$input[0].backlog.records[]? | select(.structured == true and .hold_bucket != null) | .id] as $held
+      | $saved[0][] | .task as $task | select($held | index($task) != null) | .records[]
+      | select(.kind == "pr" and .error == null and .retired == null
+          and .observation.state == "closed" and (.seen | index("closed")) == null)
+      | "\($task)\t\(.url)"')$'\n'
+  fi
   # Only supported URLs enter final settlement and the forge-read rotation, in
   # one classification pass: L lists a live URL then its owners, S a URL with a
   # final observation then the owners that still need it, and A a task then its
   # working rows that are settled and leave the per-poll working set.
-  jq_lib -nr --slurpfile input "$TMP/input.json" --slurpfile view "$TMP/view.json" --slurpfile saved "$TMP/saved.json" '
+  jq_lib -nr --argjson kept "$kept" --slurpfile input "$TMP/input.json" --slurpfile view "$TMP/view.json" --slurpfile saved "$TMP/saved.json" '
     ([$view[0][] | .task as $t | .records[] | {task:$t,url,error,
         final:(.observation.state | IN("merged","closed"))}]
      | group_by([.task,.url]) | map(.[0]) | INDEX(.task + "\t" + .url)) as $first
@@ -821,7 +879,7 @@ poll() {
         else {kind:"L",url:$u,tasks:[$owners[].task]} end] as $urls
     | [$urls[] | select(.kind == "S" and .tasks != []) | .url] as $unsettled
     | ($urls[] | select(.tasks != []) | [.kind,.url] + .tasks | @tsv),
-      ($saved[0][] | .task as $t
+      ($saved[0][] | .task as $t | select($t | IN($kept[]) | not)
         | [.records[] | select(.pending == [] and (.retired != null
             or (.error == null and (.observation.state | IN("merged","closed"))
               and (.url | supported_url) and (.url | IN($unsettled[]) | not))))
@@ -910,6 +968,7 @@ poll() {
       fi
       write_record "$task" "$TMP/row.json"
       publish_pending "$task" "$url" "$TMP/row.json"
+      terminal_hold_event "$task" "$url"
     done
   done < "$TMP/known.tsv"
   # Final observations need no forge read, so settlement and archiving take
@@ -918,7 +977,24 @@ poll() {
     [ "${#row[@]}" -ge 2 ] || continue
     [ "$(date +%s)" -lt "$RUN_END" ] || break
     settle_final "${row[@]}"
+    [ -f "$CONFIG/hold-pr-settle" ] || continue
+    for task in "${row[@]:1}"; do terminal_hold_event "$task" "${row[0]}"; done
   done < "$TMP/settle.tsv"
+  # Owners that already held a final observation at poll start: only a retained
+  # closure still owed to an open hold, or a declared PR policy, needs a visit.
+  if [ -f "$CONFIG/hold-pr-settle" ]; then
+    while IFS=$'\t' read -r task url; do
+      [ -n "$url" ] || continue
+      [ "$(date +%s)" -lt "$RUN_END" ] || break
+      case "$unreported" in
+        *$'\n'"$task"$'\t'"$url"$'\n'*) ;;
+        *) [ -f "$DATA/$task/hold-pr-policy.json" ] || continue ;;
+      esac
+      terminal_hold_event "$task" "$url"
+    done < <(jq -r --argjson kept "$kept" '.[] | .task as $task | select($task | IN($kept[])) | .records[]
+      | select(.kind == "pr" and .error == null and .retired == null and (.observation.state | IN("merged","closed")))
+      | "\($task)\t\(.url)"' "$TMP/saved.json")
+  fi
   archive_settled
 }
 
