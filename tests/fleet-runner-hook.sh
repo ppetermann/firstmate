@@ -9,7 +9,13 @@
 #     upstream's table does not list, so upstream wins any path it measures.
 #   - families_for_changed_path: fleet-only source paths get their families,
 #     and a few shared paths gain a fleet family on top of upstream's.
+#   - PORTABLE_SERIAL_MAX_WEIGHT_MS: upstream packs its own serial suites into
+#     its shards right at its 15-minute target, so the fleet-only suites widen
+#     the coverage guard's packing target to 16 minutes instead of adding a shard.
 # Keep this file fleet-owned; never copy an upstream row here.
+
+# shellcheck disable=SC2034  # read by bin/fm-test-run.sh, which sources this file
+PORTABLE_SERIAL_MAX_WEIGHT_MS=960000
 
 eval "fm_upstream_$(declare -f family_for_basename)"
 family_for_basename() {

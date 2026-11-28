@@ -15,10 +15,14 @@
 # Never list a fleet-owned suite, a fleet `-fleet` sibling, or a shared helper
 # (tests/lib.sh, tests/fixtures.sh, and the other sourced *-helpers.sh files):
 # fleet code keeps the carrier, and every path not named here stays checked.
+# The one exception is tests/captain-hold-helpers.sh: it is upstream's own
+# helper, sourced only by upstream's two captain-hold suites, so it is listed
+# like an upstream suite rather than converted.
 # When a take-in brings a new upstream suite whose plain redirect fails the
 # check, add its path here rather than converting it.
 # tests/fakebin-write.sh owns the hazard this check guards against.
 
+tests/captain-hold-helpers.sh
 tests/fm-afk-contract.test.sh
 tests/fm-afk-pi-herdr-return-e2e.test.sh
 tests/fm-afk-return.test.sh
@@ -50,11 +54,13 @@ tests/fm-calm-pi-extension.test.sh
 tests/fm-capacity-auto.test.sh
 tests/fm-capacity.test.sh
 tests/fm-captain-hold-lifecycle.test.sh
+tests/fm-captain-hold-teardown.test.sh
 tests/fm-cd-pretool-check.test.sh
 tests/fm-check-unregister.test.sh
 tests/fm-claude-account-quota.test.sh
 tests/fm-claude-stop-autoarm-live-e2e.test.sh
 tests/fm-claude-stop-autoarm.test.sh
+tests/fm-codex-account-quota.test.sh
 tests/fm-codex-stop-park.test.sh
 tests/fm-commandcode-harness.test.sh
 tests/fm-commandcode-signals-live-e2e.test.sh
@@ -136,6 +142,7 @@ tests/fm-project-origin.test.sh
 tests/fm-public-followup.test.sh
 tests/fm-quota-array-dispatch-live-e2e.test.sh
 tests/fm-quota-choose.test.sh
+tests/fm-record-export.test.sh
 tests/fm-remote-backlog-handoff.test.sh
 tests/fm-remote-doctor.test.sh
 tests/fm-remote-herdr-identity.test.sh
@@ -171,8 +178,10 @@ tests/fm-shared-captain-inheritance.test.sh
 tests/fm-spawn-compact-adviser-disable-remote.test.sh
 tests/fm-spawn-compact-adviser-disable.test.sh
 tests/fm-spawn-dispatch-profile.test.sh
+tests/fm-spawn-herdr-lease.test.sh
 tests/fm-spawn-orca-worktree.test.sh
 tests/fm-spawn-pool-base-freshen.test.sh
+tests/fm-spawn-secondmate-pool.test.sh
 tests/fm-spawn-worktree-settle.test.sh
 tests/fm-startup-growth-check.test.sh
 tests/fm-startup-memory-budget.test.sh
@@ -207,8 +216,10 @@ tests/fm-wake-drain-outcome-backstop.test.sh
 tests/fm-wake-queue.test.sh
 tests/fm-warm-compact-herdr-live-e2e.test.sh
 tests/fm-watch-arm.test.sh
+tests/fm-watch-beacon-progress.test.sh
 tests/fm-watch-checkpoint.test.sh
 tests/fm-watch-recovery-loop.test.sh
+tests/fm-watch-triage-busy.test.sh
 tests/fm-watch-triage.test.sh
 tests/fm-watch-wedge-cap.test.sh
 tests/fm-watcher-lock.test.sh
