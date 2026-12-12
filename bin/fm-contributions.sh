@@ -1032,6 +1032,16 @@ poll() {
   done < "$TMP/classified.tsv"
   # The classification pass already ordered live URLs least recently checked first.
   mv "$TMP/live.tsv" "$TMP/known.tsv"
+  # Final observations need no forge read, so owners still missing one settle
+  # before the forge phase, as upstream does, and the read slots cannot starve
+  # them; the run bound still caps this local work.
+  while IFS=$'\t' read -r -a row; do
+    [ "${#row[@]}" -ge 2 ] || continue
+    [ "$(date +%s)" -lt "$RUN_END" ] || break
+    settle_final "${row[@]}"
+    [ -f "$CONFIG/hold-pr-settle" ] || continue
+    for task in "${row[@]:1}"; do terminal_hold_event "$task" "${row[0]}"; done
+  done < "$TMP/settle.tsv"
   now=$(date +%s)
   DEADLINE=$((now + BUDGET))
   [ "$DEADLINE" -le "$RUN_END" ] || DEADLINE=$RUN_END
@@ -1151,15 +1161,8 @@ poll() {
       terminal_hold_event "$task" "$url"
     done
   done < "$TMP/known.tsv"
-  # Final observations need no forge read, so settlement and archiving take
-  # only the time the forge phase left inside the run bound.
-  while IFS=$'\t' read -r -a row; do
-    [ "${#row[@]}" -ge 2 ] || continue
-    [ "$(date +%s)" -lt "$RUN_END" ] || break
-    settle_final "${row[@]}"
-    [ -f "$CONFIG/hold-pr-settle" ] || continue
-    for task in "${row[@]:1}"; do terminal_hold_event "$task" "${row[0]}"; done
-  done < "$TMP/settle.tsv"
+  # Retained-closure visits and archiving take only the time the forge phase
+  # left inside the run bound.
   # Owners that already held a final observation at poll start: only a retained
   # closure still owed to an open hold, or a declared PR policy, needs a visit.
   if [ -f "$CONFIG/hold-pr-settle" ]; then
@@ -1171,9 +1174,12 @@ poll() {
         *) [ -f "$DATA/$task/hold-pr-policy.json" ] || continue ;;
       esac
       terminal_hold_event "$task" "$url"
-    done < <(jq -r --argjson kept "$kept" '.[] | .task as $task | select($task | IN($kept[])) | .records[]
+    # Least recently checked first, then by URL, as upstream visits them, so a
+    # task's first closure settles its hold before a later one can report it.
+    done < <(jq -r --argjson kept "$kept" '[.[] | .task as $task | select($task | IN($kept[])) | .records[]
       | select(.kind == "pr" and .error == null and .retired == null and (.observation.state | IN("merged","closed")))
-      | "\($task)\t\(.url)"' "$TMP/saved.json")
+      | {task:$task,url,checked_at}] | sort_by(.checked_at // "", .url)[]
+      | "\(.task)\t\(.url)"' "$TMP/saved.json")
   fi
   archive_settled
 }

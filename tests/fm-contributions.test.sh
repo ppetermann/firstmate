@@ -1076,8 +1076,8 @@ test_oldest_observations_use_the_whole_rotation() {
     [ "$(paste -sd ' ' "$home/forge/order")" = "$actual" ] \
       || fail "oldest-observation order at sweep $cycle was $(cat "$home/forge/order"), expected $actual"
   done
-  jq -e '.records[0].observation.state == "merged" and .records[0].error == null' \
-    "$home/data/late-terminal/contributions.json" >/dev/null || fail 'terminal settlement consumed a read slot'
+  saved_record "$home" late-terminal | jq -e '.records[0].observation.state == "merged" and .records[0].error == null' \
+    >/dev/null || fail 'terminal settlement consumed a read slot'
   jq -e --slurpfile owner "$home/data/delivery/contributions.json" '.records[0] | {checked_at,error,observation}
     == ($owner[0].records[0] | {checked_at,error,observation})' \
     "$home/data/duplicate/contributions.json" >/dev/null || fail 'duplicate owner did not receive the shared observation'
