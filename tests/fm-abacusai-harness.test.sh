@@ -229,9 +229,15 @@ herdr_verdict() { FM_COMPOSER_HARNESS=${FM_COMPOSER_HARNESS-abacusai} fm_compose
 [ "$(herdr_verdict '❯  ' "${off}${dim}$(rule 70)${off}${herdr_title}")" = unknown ] || fail 'a mis-sized title rule proved the composer'
 # The bullet title is read only for a pane recorded as abacusai: with no harness
 # named, or any other harness, the same screen keeps the composer unproven.
+# This fleet's rule-delimited rescue (claude inlines its todo label into the
+# composer's top rule; bin/fm-composer-lib.sh) reads any other titled top rule
+# over a bare glyph and its closing rule as possibly claude's and asks for the
+# identity probe first, so `need-identity` is the unproven verdict here too.
 for h in '' claude codex opencode pi grok kimi cursor omp agy muse gemini rovo devin commandcode polytoken cortex kiro hermes; do
-  [ "$(FM_COMPOSER_HARNESS=$h herdr_verdict '❯  ')" = unknown ] \
-    || fail "the abacusai bullet title proved the composer for harness '${h:-none}'"
+  case "$(FM_COMPOSER_HARNESS=$h herdr_verdict '❯  ')" in
+    unknown|need-identity) ;;
+    *) fail "the abacusai bullet title proved the composer for harness '${h:-none}'" ;;
+  esac
 done
 pass "Herdr: the ctrl+enter placeholder is a working signal, a submit to a recorded abacusai pane reads its working signals while a read with no harness named does not, the cursorless composer reads idle, draft, and running, and only an abacusai pane maps the bullet title"
 

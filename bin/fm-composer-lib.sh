@@ -2187,7 +2187,12 @@ _fm_composer_select_cursorless() {  # <plain-screen> <screen> <styled>
        && [ "$generic" = "$FM_COMPOSER_SCAN_BARE_ROW" ] \
        && _fm_composer_bare_rule_sandwich "$plain" "$FM_COMPOSER_SCAN_BARE_ROW"; then
       :
+    # The rescue's live evidence is claude's inline todo label, so a pane the
+    # caller records as abacusai keeps upstream's rule instead: only its exact
+    # titled top rule (the sandwich above) proves its composer, and any other
+    # title leaves it unproven rather than asking identity to rescue it.
     elif [ "$FM_COMPOSER_SELECTED_KIND" = bare ] \
+       && [ "${FM_COMPOSER_HARNESS:-}" != abacusai ] \
        && [ "$FM_COMPOSER_SCAN_PI_LAST_SEPARATOR" -eq "$((generic + 1))" ]; then
       FM_COMPOSER_SELECTED_RULE_RESCUE=1
     else
