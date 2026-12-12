@@ -23,6 +23,8 @@
 # tests/fakebin-write.sh owns the hazard this check guards against.
 
 tests/captain-hold-helpers.sh
+tests/fm-abacusai-harness.test.sh
+tests/fm-abacusai-signals-live-e2e.test.sh
 tests/fm-afk-contract.test.sh
 tests/fm-afk-pi-herdr-return-e2e.test.sh
 tests/fm-afk-return.test.sh
@@ -64,6 +66,7 @@ tests/fm-codex-account-quota.test.sh
 tests/fm-codex-stop-park.test.sh
 tests/fm-commandcode-harness.test.sh
 tests/fm-commandcode-signals-live-e2e.test.sh
+tests/fm-contributions-reraise.test.sh
 tests/fm-contributions.test.sh
 tests/fm-control-herdr-smoke.test.sh
 tests/fm-control-relaunch.test.sh
@@ -134,9 +137,12 @@ tests/fm-pr-health.test.sh
 tests/fm-pr-merge.test.sh
 tests/fm-pr-reviewers.test.sh
 tests/fm-pr-state.test.sh
+tests/fm-primary-boot.test.sh
+tests/fm-primary-hook-scope.test.sh
 tests/fm-procevent-quota.test.sh
 tests/fm-procevent-when.test.sh
 tests/fm-procevent.test.sh
+tests/fm-progress-sweep.test.sh
 tests/fm-project-capacity.test.sh
 tests/fm-project-origin.test.sh
 tests/fm-public-followup.test.sh
