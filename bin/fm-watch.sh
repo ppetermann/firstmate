@@ -5185,6 +5185,7 @@ EOF
           # over the log) a chance to override before trusting the log.
           if [ "$(cat "$sf" 2>/dev/null || true)" != "$h" ]; then
             crew_line=
+            parked_bound=
             [ -z "$task" ] || crew_line=$("$FM_CREW_STATE_BIN" "$task" 2>/dev/null) || crew_line=
             if [ "$(crew_absorb_class "$task" "$crew_line")" = working ]; then
               printf '%s' "$h" > "$sf"
@@ -5206,10 +5207,32 @@ EOF
               wedge_episode_end "$key" 0 1
               clear_write_tracking "$key"
               triage_log "absorbed stale (open captain call already surfaced for this status): $w"
+            # Upstream's opt-in finished-and-parked bound (c136fa75) is checked
+            # before the fleet echo absorb below: with its flag set it owns
+            # this case, absorbing a parked lane here and leaving a lane it
+            # refuses as wedged to alarm (the echo absorb stands aside, see its
+            # guard); without the flag this branch never matches, so the echo
+            # absorb's behavior is unchanged.
+            elif [ -z "$STALE_WAIT_DECLARATION" ] && [ -e "$CONFIG/finished-parked-stale-bound" ] &&
+              { parked_bound=consulted; finished_parked_stale_bound "$key" "$task" "$tail40" "$crew_line" "$dialog"; }; then
+              # Finished and parked: this record's first sight already alarmed,
+              # so a redraw of the idle pane has nothing new to report. The log
+              # line is how a supervisor sees the lane parked, not missing.
+              printf '%s' "$h" > "$sf"
+              # Pre-cap shape kept the count here (keep-count contract).
+              wedge_episode_end "$key" 0 1
+              clear_write_tracking "$key"
+              triage_log "absorbed stale (finished and parked: $FINISHED_PARKED_VERDICT, first sight of this record already surfaced): $w"
             # The echo test needs the log's latest line, read directly: this loop's
             # $last holds only a declared wait (status_declared_wait_line), which is
             # empty for a terminal status.
-            elif [ -z "$CAPTAIN_CALL_IDENTITY" ] && [ -n "$(last_status_line "$STATE/$task.status")" ] && { status_span_has_actionable "$STATE/$task.status" "$(hb_surfaced_offset "$task")"; [ $? -eq 1 ]; }; then
+            elif [ -z "$CAPTAIN_CALL_IDENTITY" ] && [ -n "$(last_status_line "$STATE/$task.status")" ] &&
+              [ -z "$parked_bound" ] &&
+              { status_span_has_actionable "$STATE/$task.status" "$(hb_surfaced_offset "$task")"; [ $? -eq 1 ]; }; then
+              # The middle guard: when the opt-in finished-and-parked bound
+              # above was consulted and refused, its wedge verdict stands and
+              # the redraw alarms, as upstream intends; the echo absorb stays
+              # the whole behavior only while that bound is off.
               # The `-z "$CAPTAIN_CALL_IDENTITY"` guard keeps this echo absorb
               # scoped to tasks with NO open captain call. captain_call_stale_bound
               # above always calls task_captain_call_open first, which freshly
@@ -5248,16 +5271,6 @@ EOF
               resurface_absorbed "$w" "$STATE/.stale-echo-resurfaced-$key" "$(age_of "$esf")" \
                 "stale: $w (terminal status already surfaced, re-surfaced on the long cadence; confirm the finished worker is not wedged)"
               triage_log "absorbed stale echo (terminal status already surfaced): $w"
-            elif [ -z "$STALE_WAIT_DECLARATION" ] && [ -e "$CONFIG/finished-parked-stale-bound" ] &&
-              finished_parked_stale_bound "$key" "$task" "$tail40" "$crew_line" "$dialog"; then
-              # Finished and parked: this record's first sight already alarmed,
-              # so a redraw of the idle pane has nothing new to report. The log
-              # line is how a supervisor sees the lane parked, not missing.
-              printf '%s' "$h" > "$sf"
-              # Pre-cap shape kept the count here (keep-count contract).
-              wedge_episode_end "$key" 0 1
-              clear_write_tracking "$key"
-              triage_log "absorbed stale (finished and parked: $FINISHED_PARKED_VERDICT, first sight of this record already surfaced): $w"
             else
               stale_reason=$(stale_reason_naming_dialog "stale: $w" "$dialog")
               fm_wake_append stale "$w" "$stale_reason" || exit 1

@@ -2470,19 +2470,25 @@ test_finished_parked_is_off_without_the_switch() {
   redraw="$TMP_ROOT/finished-parked-off-redraw.txt"
   printf 'finished, sitting at the prompt (redrawn)' > "$redraw"
   # Without config/finished-parked-stale-bound the redraw of a finished, idle
-  # lane alarms again on every harness, exactly as before the bound existed;
-  # the identical case with the switch present is absorbed (the test above).
+  # lane is handled on every harness exactly as before the bound existed; the
+  # identical case with the switch present is absorbed by the bound (the test
+  # above). Upstream's tree has no stale-echo absorb, so there "as before" is a
+  # fresh alarm; this fleet keeps its echo absorb of an already-surfaced
+  # terminal status (firstmate decision 2026-09-08,
+  # key=stale-echo-vs-unheld-alarm, option A; see bin/fm-watch.sh), so here
+  # "as before" is that echo absorb, and never the bound's parked absorb.
   for harness in pi claude grok ''; do
     if FINISHED_PARKED_SWITCH=off finished_parked_redraw_alarms "finished-parked-off-${harness:-none}" 'done: ready in branch fm/parked' \
       'state: done · source: status-log · ready report accepted' "$redraw" "$harness"; then
-      :
-    else
-      fail "finished-parked off ($harness): the redraw was absorbed without the switch"
+      fail "finished-parked off ($harness): the redraw of an already-surfaced terminal status alarmed instead of being absorbed as an echo"
     fi
+    grep -F "absorbed stale echo (terminal status already surfaced): test:fm-parked" \
+      "$FINISHED_PARKED_CASE_STATE/.watch-triage.log" >/dev/null 2>&1 \
+      || fail "finished-parked off ($harness): the redraw was not absorbed by the stale echo: $(cat "$FINISHED_PARKED_CASE_STATE/.watch-triage.log" 2>/dev/null)"
     ! grep -F "absorbed stale (finished and parked" "$FINISHED_PARKED_CASE_STATE/.watch-triage.log" >/dev/null 2>&1 \
       || fail "finished-parked off ($harness): the triage log recorded a parked absorb without the switch"
   done
-  pass "finished-parked: without config/finished-parked-stale-bound a redraw alarms as before"
+  pass "finished-parked: without config/finished-parked-stale-bound a redraw is handled as before (this fleet's stale echo absorb)"
 }
 
 test_finished_parked_wedges_still_alarm() {
