@@ -11,6 +11,9 @@
 # exclusion there is the most expensive kind.
 # On 2026-10-12 the maia#556 round excluded env.example and
 # CHANGELOG-features.txt the same way, both documented surfaces its PRs change.
+# On 2026-12-13 dependency refreshes castle-gate#188 and parts-library#11
+# changed only Cargo.lock and previewed as "no reviewable files, 1 excluded",
+# so a lockfile-only change could never earn an approving review.
 #
 # The verdict here comes entirely from what the `ocr` binary emits, which is a
 # vendor surface that changes without notice: its supported-extension table
@@ -19,14 +22,14 @@
 # the stub, so this runs against the real tool. The two properties it pins are
 # independent and fail for different reasons:
 #
-#   selection    - `include` is additive, so the container, example, and
-#                  changelog patterns must turn an excluded file of each class
-#                  into a reviewable one.
+#   selection    - `include` is additive, so the container, example,
+#                  changelog, and lockfile patterns must turn an excluded file
+#                  of each class into a reviewable one.
 #   displacement - `rules` is first-match-wins and a matching custom pattern
 #                  REPLACES the system group rather than adding to it, so every
 #                  file the rule file does not claim must keep the group it had
-#                  before, and the one group the compose pattern does displace
-#                  must survive inside the rule that displaced it.
+#                  before, and the groups the compose and lockfile patterns do
+#                  displace must survive inside the rule that displaced them.
 #
 # Standard CI has no `ocr`, so this reports a capability skip there. Run it
 # after an `ocr` upgrade and before trusting refreshed evidence.
@@ -62,6 +65,11 @@ printf 'FROM scratch\n'                     > "$REPO/Containerfile.dev"
 printf 'MODEL=ollama\n'                     > "$REPO/env.example"
 printf 'MODEL=ollama\n'                     > "$REPO/.env.example"
 printf '# hdr\n2026-10-12 | area | text\n'  > "$REPO/CHANGELOG-features.txt"
+printf '{"name": "x"}\n'                   > "$REPO/package.json"
+mkdir -p "$REPO/web"
+for f in Cargo.lock yarn.lock bun.lock go.sum flake.lock web/package-lock.json web/pnpm-lock.yaml; do
+  printf 'lockfileVersion: 1\n' > "$REPO/$f"
+done
 git -C "$REPO" add -A
 git -C "$REPO" commit -qm base
 git -C "$REPO" branch -q baseref
@@ -114,6 +122,27 @@ count="$(printf '%s' "$preview" | field reviewable_count)"
 assert_not_contains "$preview" 'unsupported_ext' 'nothing in an example-and-changelog-only diff is excluded as an unsupported extension'
 pass 'an example-and-changelog-only change previews as reviewable'
 
+# Every lockfile spelling, nested ones included, resolves to the lockfile rule:
+# without it the unsupported ones come back unsupported_ext and package-lock.json
+# and pnpm-lock.yaml come back default_path.
+for f in Cargo.lock yarn.lock bun.lock go.sum flake.lock web/package-lock.json web/pnpm-lock.yaml; do
+  group="$(ocr delegate rule --repo "$REPO" --rule "$RULE" -f json "$f")"
+  src="$(printf '%s' "$group" | python3 -c 'import json,sys; print(json.load(sys.stdin)["groups"][0]["source"])')"
+  [ "$src" = custom ] || fail "$f resolved to the '$src' group, so its include pattern does not cover that spelling"
+done
+pass 'every lockfile spelling resolves to the lockfile rule'
+
+# The castle-gate#188 reproduction: a change whose ONLY file is Cargo.lock.
+printf 'lockfileVersion: 2\n' > "$REPO/Cargo.lock"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm lockfile-only
+
+preview="$(ocr delegate preview --repo "$REPO" --from HEAD^ --to HEAD --rule "$RULE" -f json)"
+count="$(printf '%s' "$preview" | field reviewable_count)"
+[ "$count" = 1 ] || fail "a Cargo.lock-only diff previewed $count reviewable files, expected 1 (castle-gate#188 regression: it previewed 0 and could never be approved)"
+assert_not_contains "$preview" 'unsupported_ext' 'nothing in a lockfile-only diff is excluded as an unsupported extension'
+pass 'a lockfile-only change previews as reviewable'
+
 # --- displacement -----------------------------------------------------------
 #
 # Read each file's group with and without the rule file and compare. A file the
@@ -127,7 +156,7 @@ group_rule() { # <path> [--rule]
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["groups"][0]["rule"])'
 }
 
-for f in src/main.rs other.yaml; do
+for f in src/main.rs other.yaml package.json; do
   before="$(group_rule "$f")"
   after="$(group_rule "$f" --rule "$RULE")"
   [ -n "$before" ] || fail "$f had no system rule to compare against"
@@ -143,3 +172,13 @@ compose_new="$(group_rule docker-compose.yml --rule "$RULE")"
 assert_contains "$compose_new" 'spelling errors in yaml-keys' \
   'the compose rule carries forward the system yaml-key spellcheck it displaces'
 pass 'the one displaced system group survives inside the rule that replaced it'
+
+# The lockfile pattern displaces the system json-key and yaml-key spellchecks
+# for package-lock.json and pnpm-lock.yaml; a lockfile's keys are package
+# names, so that check must survive as the rule's package-name section.
+for f in web/package-lock.json web/pnpm-lock.yaml; do
+  lock_new="$(group_rule "$f" --rule "$RULE")"
+  assert_contains "$lock_new" 'misspelling of a well-known package' \
+    "the lockfile rule carries forward the key spellcheck it displaces for $f"
+done
+pass 'the lockfile rule carries forward the key spellchecks it displaces'

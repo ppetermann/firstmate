@@ -11,7 +11,14 @@
     "**/tests/**/*.rs",
     "**/tests.rs",
     "**/*_tests.rs",
-    "**/benches/**/*.rs"
+    "**/benches/**/*.rs",
+    "**/Cargo.lock",
+    "**/package-lock.json",
+    "**/pnpm-lock.yaml",
+    "**/yarn.lock",
+    "**/bun.lock",
+    "**/go.sum",
+    "**/flake.lock"
   ],
   "rules": [
     {
@@ -21,6 +28,10 @@
     {
       "path": "**/{docker-compose,compose}*.{yml,yaml}",
       "rule": "#### Spelling\nCheck for spelling errors in yaml-keys within this file; ignore the content of yaml-values.\n\n#### Image and version pinning\nFor every `image:` and every `build:` target this diff adds or changes, name the exact version it resolves to and cite the line.\nA floating tag or a digest-less image is a finding: state what a redeploy tomorrow could silently change.\n\n#### Privilege, exposure, and secrets\nName every added capability, `privileged: true`, host network or PID namespace, host path mount, and published port, and cite the line.\nFor each, state what it exposes and why the service needs it; an unexplained one is a finding.\nA credential written as a literal value, or mounted from a path the repository does not document, is a finding.\n\n#### Operational correctness\nFor each service the diff adds or changes, name its restart policy, healthcheck, and declared dependencies.\nAsk what happens when a dependency is slow or absent on first start, and whether the stack converges or wedges."
+    },
+    {
+      "path": "**/{Cargo.lock,package-lock.json,pnpm-lock.yaml,yarn.lock,bun.lock,go.sum,flake.lock}",
+      "rule": "#### Version moves\nFor every package whose resolved version this diff changes, name the old and new version and cite the line.\nA downgrade, a major-version jump (a minor jump below 1.0), or a move onto a pre-release is a finding unless a manifest change in the same diff explains it: open the manifest this lockfile resolves (`Cargo.toml`, `package.json`, `go.mod`, `flake.nix`) and confirm the lockfile agrees with it.\n\n#### Added and removed packages\nName every package this diff adds or removes and which dependency pulls it in or no longer does.\nA new package with no manifest change behind it, or a second version of a package already present that could be unified, is a finding: state which dependency introduced it.\n\n#### Sources and integrity\nFor every package whose source, registry, git URL or revision, or checksum/integrity value this diff changes, name the change and cite the line.\nA move from a registry to git, a git source with no pinned revision, a registry other than the ecosystem default, or a checksum that changes while the version does not is a finding.\n\n#### Yanked versions and known advisories\nFor every version this diff lands on, check whether it is yanked or covered by a known security advisory (RustSec, the GitHub advisory database, the Go vulnerability database, OSV), using whatever audit tool the repository or machine offers, and name the source you checked.\nA yanked version or a known advisory is a finding: cite the advisory id. When no source could be checked, say so rather than reporting the versions clean.\n\n#### Package names\nPackage names are this file's keys: a name that looks like a misspelling of a well-known package is a finding, because it may be a typosquat."
     },
     {
       "path": "**/*.md",
